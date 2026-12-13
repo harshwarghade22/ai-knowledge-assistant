@@ -1,0 +1,72 @@
+# querty: AI Knowledge Assistant
+
+A multi-workspace service that ingests a team's documents (PDF, Markdown) and answers questions about them with citations. Built with Java 21, Spring Boot 4.1, Spring AI 2.0 and Angular.
+
+Full design: [docs/Solution_Design_AI_Knowledge_Assistant.docx](docs/Solution_Design_AI_Knowledge_Assistant.docx)
+
+## Layout
+
+```
+querty/
+├── assistant/     Spring Boot service (API + ingestion worker, one jar)
+├── frontend/      Angular app
+├── eval/          answer-quality test set and runner
+├── infra/         docker-compose, Prometheus, Grafana
+├── docs/          design documents
+└── .github/       CI
+```
+
+The same jar runs as:
+
+| Mode | How | What it does |
+| --- | --- | --- |
+| API | default profile | REST endpoints, question answering, SSE streaming |
+| Worker | `--spring.profiles.active=worker` | No web server; consumes ingestion jobs from RabbitMQ |
+
+## Run locally
+
+Prerequisites: Java 21, Docker Desktop, an OpenAI API key.
+
+```bash
+# 1. Start PostgreSQL (pgvector), Redis, RabbitMQ, SeaweedFS (S3), Ollama, Prometheus, Grafana
+docker compose -f infra/docker-compose.yml up -d
+
+# 2. Set your OpenAI key (PowerShell: $env:OPENAI_API_KEY="sk-...")
+export OPENAI_API_KEY=sk-...
+
+# 3. Start the API
+cd assistant
+./mvnw spring-boot:run -Dspring-boot.run.profiles=local
+
+# 4. Start the worker (second terminal)
+./mvnw spring-boot:run -Dspring-boot.run.profiles=local,worker
+```
+
+| Tool | URL |
+| --- | --- |
+| Swagger UI | http://localhost:8080/swagger-ui.html |
+| Health | http://localhost:8080/actuator/health |
+| RabbitMQ UI | http://localhost:15672 (guest / guest) |
+| SeaweedFS S3 API | http://localhost:8333 (access key `assistant` / `assistant-secret`) |
+| Grafana | http://localhost:3000 (admin / admin) |
+
+## Test
+
+```bash
+cd assistant
+./mvnw verify
+```
+
+Integration tests start real PostgreSQL, Redis and RabbitMQ through Testcontainers, so Docker must be running. Without Docker they are skipped.
+
+## Roadmap
+
+- [x] Phase 0: Foundation (repo, build, local infra, CI)
+- [ ] Phase 1: Auth and workspaces
+- [ ] Phase 2: Document upload
+- [ ] Phase 3: Ingestion worker
+- [ ] Phase 4: Question answering (hybrid search, SSE, cache, rate limits)
+- [ ] Phase 5: Angular front end
+- [ ] Phase 6: Evaluation
+- [ ] Phase 7: Observability and hardening
+- [ ] Phase 8: Deploy and present

@@ -1,0 +1,11 @@
+{
+  "identities": [
+    {
+      "name": "assistant",
+      "credentials": [
+        { "accessKey": "assistant", "secretKey": "assistant-secret" }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
