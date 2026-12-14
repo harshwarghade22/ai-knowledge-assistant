@@ -50,6 +50,22 @@ cd assistant
 | SeaweedFS S3 API | http://localhost:8333 (access key `assistant` / `assistant-secret`) |
 | Grafana | http://localhost:3000 (admin / admin) |
 
+The `local` profile uses a built-in development JWT secret. Anywhere else, set `JWT_SECRET` (32+ characters).
+
+## API (so far)
+
+| Method | Endpoint | Who | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register` | Anyone | Create an account |
+| POST | `/api/auth/login` | Anyone | Get an access token (15 min) and a refresh token (7 days) |
+| POST | `/api/auth/refresh` | Refresh token | Get a new token pair |
+| POST | `/api/workspaces` | Logged in | Create a workspace; creator becomes admin |
+| GET | `/api/workspaces` | Logged in | List my workspaces with my role |
+| GET | `/api/workspaces/{id}/members` | Member | List members |
+| POST | `/api/workspaces/{id}/members` | Admin | Add a registered user by email |
+
+Errors always use one shape: `{"code": "...", "message": "...", "details": {...}}`.
+
 ## Test
 
 ```bash
