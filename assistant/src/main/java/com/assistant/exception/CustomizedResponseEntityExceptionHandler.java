@@ -9,6 +9,8 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -39,6 +41,19 @@ public class CustomizedResponseEntityExceptionHandler {
     public ResponseEntity<ExceptionResponse> handleUnreadable(HttpMessageNotReadableException ex) {
         ErrorCode code = ErrorCode.MALFORMED_REQUEST;
         return ResponseEntity.status(code.getStatus()).body(ExceptionResponse.of(code, code.getDefaultMessage()));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ExceptionResponse> handleTooLarge(MaxUploadSizeExceededException ex) {
+        ErrorCode code = ErrorCode.FILE_TOO_LARGE;
+        return ResponseEntity.status(code.getStatus()).body(ExceptionResponse.of(code, code.getDefaultMessage()));
+    }
+
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ExceptionResponse> handleMissingPart(MissingServletRequestPartException ex) {
+        ErrorCode code = ErrorCode.VALIDATION_FAILED;
+        return ResponseEntity.status(code.getStatus()).body(new ExceptionResponse(code.name(),
+                code.getDefaultMessage(), Map.of(ex.getRequestPartName(), "is required")));
     }
 
     @ExceptionHandler(Exception.class)
