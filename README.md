@@ -63,6 +63,10 @@ The `local` profile uses a built-in development JWT secret. Anywhere else, set `
 | GET | `/api/workspaces` | Logged in | List my workspaces with my role |
 | GET | `/api/workspaces/{id}/members` | Member | List members |
 | POST | `/api/workspaces/{id}/members` | Admin | Add a registered user by email |
+| POST | `/api/workspaces/{id}/documents` | Member | Upload a PDF or `.md` file (max 25 MB). 202 + `QUEUED` when new; 200 + the existing document if identical content is already there |
+| GET | `/api/workspaces/{id}/documents?page=0&size=20` | Member | List documents with status, newest first |
+| GET | `/api/workspaces/{id}/documents/{docId}` | Member | One document's status and failure reason |
+| DELETE | `/api/workspaces/{id}/documents/{docId}` | Admin | Delete the document and its stored file |
 
 Errors always use one shape: `{"code": "...", "message": "...", "details": {...}}`.
 
@@ -78,7 +82,7 @@ Integration tests start real PostgreSQL, Redis and RabbitMQ through Testcontaine
 ## Roadmap
 
 - [x] Phase 0: Foundation (repo, build, local infra, CI)
-- [ ] Phase 1: Auth and workspaces
+- [x] Phase 1: Auth and workspaces
 - [ ] Phase 2: Document upload
 - [ ] Phase 3: Ingestion worker
 - [ ] Phase 4: Question answering (hybrid search, SSE, cache, rate limits)
