@@ -23,6 +23,7 @@ The same jar runs as:
 | API | default profile | REST endpoints, question answering, SSE streaming; re-sends jobs for documents stuck in QUEUED |
 | Worker | `--spring.profiles.active=worker` | No web server; consumes ingestion jobs from RabbitMQ (extract text, chunk, embed, store) |
 | Local | `--spring.profiles.active=local` | API and worker in one process, for development |
+| Gemini | add `gemini`, e.g. `local,gemini`, and set `GEMINI_API_KEY` | Answers from Google Gemini (free tier) instead of OpenAI; test documents only, as free-tier prompts may be used by Google |
 
 ## Run locally
 
@@ -66,6 +67,9 @@ The `local` profile uses a built-in development JWT secret. Anywhere else, set `
 | GET | `/api/workspaces/{id}/documents?page=0&size=20` | Member | List documents with status, newest first |
 | GET | `/api/workspaces/{id}/documents/{docId}` | Member | One document's status and failure reason |
 | DELETE | `/api/workspaces/{id}/documents/{docId}` | Admin | Delete the document and its stored file |
+| POST | `/api/workspaces/{id}/questions` | Member | Ask a question. Streams server-sent events: `token` pieces, then `done` with the answer and citations (or `error`). 30 questions per workspace per minute |
+| GET | `/api/workspaces/{id}/questions?page=0&size=20` | Member | Question history with answers and citations, newest first |
+| GET | `/api/workspaces/{id}/usage?from=2026-12-01&to=2026-12-31` | Member | Questions, cached answers, tokens and estimated cost (default: this month) |
 
 Errors always use one shape: `{"code": "...", "message": "...", "details": {...}}`.
 
@@ -84,7 +88,7 @@ Integration tests start real PostgreSQL, Redis and RabbitMQ through Testcontaine
 - [x] Phase 1: Auth and workspaces
 - [x] Phase 2: Document upload
 - [x] Phase 3: Ingestion worker
-- [ ] Phase 4: Question answering (hybrid search, SSE, cache, rate limits)
+- [x] Phase 4: Question answering (hybrid search, SSE, cache, rate limits)
 - [ ] Phase 5: Angular front end
 - [ ] Phase 6: Evaluation
 - [ ] Phase 7: Observability and hardening

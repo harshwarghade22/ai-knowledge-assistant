@@ -39,6 +39,7 @@ public class DocumentService {
     private final IngestionPublisher ingestionPublisher;
     private final FileTypeDetector fileTypeDetector;
     private final DocumentProperties properties;
+    private final AnswerCache answerCache;
 
     /**
      * Validates the file, skips it if the workspace already has identical bytes, otherwise stores it,
@@ -108,12 +109,13 @@ public class DocumentService {
         return DocumentResponse.from(find(workspaceId, documentId));
     }
 
-    /** Admins only. Removes the stored file and the row (and, from Phase 3, its chunks via ON DELETE CASCADE). */
+    /** Admins only. Removes the stored file and the row (its chunks go with it via ON DELETE CASCADE) and clears the workspace's cached answers. */
     public void delete(UUID userId, UUID workspaceId, UUID documentId) {
         workspaceService.requireAdmin(userId, workspaceId);
         Document document = find(workspaceId, documentId);
         storageService.delete(document.getStorageKey());
         documentRepository.delete(document);
+        answerCache.evictWorkspace(workspaceId);
     }
 
     private Document find(UUID workspaceId, UUID documentId) {

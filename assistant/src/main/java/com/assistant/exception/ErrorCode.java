@@ -25,6 +25,9 @@ public enum ErrorCode {
     EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "An account with this email already exists"),
     ALREADY_A_MEMBER(HttpStatus.CONFLICT, "This user is already a member of the workspace"),
 
+    RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Too many questions in this workspace; try again in a minute"),
+    ANSWER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "The answer could not be generated; try again shortly"),
+
     STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "File storage is unavailable; try again shortly"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong");
 
