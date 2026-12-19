@@ -1,17 +1,13 @@
 package com.assistant.controller;
 
 import com.assistant.IntegrationTest;
-import com.assistant.constant.QueueNames;
 import com.assistant.service.StorageService;
 import com.assistant.repository.DocumentRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
-import org.springframework.amqp.core.Message;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.web.servlet.ResultActions;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -20,15 +16,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class DocumentControllerTests extends IntegrationTest {
-
-    @Autowired
-    private RabbitTemplate rabbitTemplate;
 
     @Autowired
     private StorageService storageService;
@@ -191,53 +183,12 @@ class DocumentControllerTests extends IntegrationTest {
         assertThat(storageService.exists(storageKey)).isFalse();
     }
 
-    // ---------- helpers ----------
-
-    private ResultActions upload(String bearer, String workspaceId, MockMultipartFile file) throws Exception {
-        return mockMvc.perform(multipart(documentsUrl(workspaceId)).file(file)
-                .header(HttpHeaders.AUTHORIZATION, bearer));
-    }
-
-    private static String documentsUrl(String workspaceId) {
-        return "/api/workspaces/" + workspaceId + "/documents";
-    }
-
-    private String createWorkspace(String bearer) throws Exception {
-        String body = mockMvc.perform(post("/api/workspaces")
-                        .header(HttpHeaders.AUTHORIZATION, bearer)
-                        .contentType("application/json")
-                        .content("{\"name\": \"Docs team\"}"))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
-        return JsonPath.read(body, "$.id");
-    }
+    // ---------- helpers (upload, createWorkspace, markdown, queuedMessageFor live in IntegrationTest) ----------
 
     /** A minimal PDF. Every call returns the same bytes whatever the name, so duplicates can be tested. */
     private static MockMultipartFile pdf(String name) {
         byte[] bytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"
                 .getBytes(StandardCharsets.US_ASCII);
         return new MockMultipartFile("file", name, "application/pdf", bytes);
-    }
-
-    private static MockMultipartFile markdown(String name, String text) {
-        return new MockMultipartFile("file", name, "text/markdown", text.getBytes(StandardCharsets.UTF_8));
-    }
-
-    /**
-     * Drains the ingestion queue looking for this document's message. Other tests' messages are
-     * consumed along the way, which is fine because nothing else reads the queue in tests.
-     */
-    private boolean queuedMessageFor(String documentId) {
-        for (int i = 0; i < 200; i++) {
-            Message message = rabbitTemplate.receive(QueueNames.INGESTION_QUEUE, 2_000);
-            if (message == null) {
-                return false;
-            }
-            String json = new String(message.getBody(), StandardCharsets.UTF_8);
-            if (documentId.equals(JsonPath.read(json, "$.documentId"))) {
-                return true;
-            }
-        }
-        return false;
     }
 }
