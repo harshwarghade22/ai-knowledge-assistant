@@ -22,6 +22,7 @@
         <spring-ai.version>2.0.3</spring-ai.version>
         <springdoc.version>3.2.1</springdoc.version>
         <aws-sdk.version>2.61.0</aws-sdk.version>
+        <pdfbox.version>3.0.5</pdfbox.version>
     </properties>
 
     <dependencyManagement>
@@ -113,6 +114,13 @@
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>sts</artifactId>
+        </dependency>
+
+        <!-- PDF text extraction for ingestion -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
         </dependency>
 
         <!-- AI: OpenAI for answers, Ollama for embeddings -->

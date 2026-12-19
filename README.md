@@ -20,8 +20,9 @@ The same jar runs as:
 
 | Mode | How | What it does |
 | --- | --- | --- |
-| API | default profile | REST endpoints, question answering, SSE streaming |
-| Worker | `--spring.profiles.active=worker` | No web server; consumes ingestion jobs from RabbitMQ |
+| API | default profile | REST endpoints, question answering, SSE streaming; re-sends jobs for documents stuck in QUEUED |
+| Worker | `--spring.profiles.active=worker` | No web server; consumes ingestion jobs from RabbitMQ (extract text, chunk, embed, store) |
+| Local | `--spring.profiles.active=local` | API and worker in one process, for development |
 
 ## Run locally
 
@@ -34,12 +35,9 @@ docker compose -f infra/docker-compose.yml up -d
 # 2. Set your OpenAI key (PowerShell: $env:OPENAI_API_KEY="sk-...")
 export OPENAI_API_KEY=sk-...
 
-# 3. Start the API
+# 3. Start the app (API + ingestion worker in one process)
 cd assistant
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
-
-# 4. Start the worker (second terminal)
-./mvnw spring-boot:run -Dspring-boot.run.profiles=local,worker
 ```
 
 | Tool | URL |
@@ -48,6 +46,7 @@ cd assistant
 | Health | http://localhost:8080/actuator/health |
 | RabbitMQ UI | http://localhost:15672 (guest / guest) |
 | SeaweedFS S3 API | http://localhost:8333 (access key `assistant` / `assistant-secret`) |
+| SeaweedFS file browser | http://localhost:8888/buckets/assistant-documents/ |
 | Grafana | http://localhost:3000 (admin / admin) |
 
 The `local` profile uses a built-in development JWT secret. Anywhere else, set `JWT_SECRET` (32+ characters).
@@ -83,8 +82,8 @@ Integration tests start real PostgreSQL, Redis and RabbitMQ through Testcontaine
 
 - [x] Phase 0: Foundation (repo, build, local infra, CI)
 - [x] Phase 1: Auth and workspaces
-- [ ] Phase 2: Document upload
-- [ ] Phase 3: Ingestion worker
+- [x] Phase 2: Document upload
+- [x] Phase 3: Ingestion worker
 - [ ] Phase 4: Question answering (hybrid search, SSE, cache, rate limits)
 - [ ] Phase 5: Angular front end
 - [ ] Phase 6: Evaluation
