@@ -37,6 +37,7 @@ public class IngestionService {
     private final DocumentChunker documentChunker;
     private final EmbeddingModel embeddingModel;
     private final TransactionTemplate transactionTemplate;
+    private final AnswerCache answerCache;
 
     /** Throws on failures worth retrying (storage, embedding model, database); the caller decides on retries. */
     public void ingest(UUID documentId) {
@@ -61,19 +62,23 @@ public class IngestionService {
         // Embedding is slow, so it happens before the transaction opens
         List<float[]> embeddings = embed(chunks);
 
-        transactionTemplate.executeWithoutResult(tx -> {
+        Boolean saved = transactionTemplate.execute(tx -> {
             // Locks the row, so two workers handling the same document can't interleave their chunk writes
             Document locked = documentRepository.findWithLockById(documentId).orElse(null);
             if (locked == null) {
                 log.info("Document {} was deleted during ingestion; discarding its chunks", documentId);
-                return;
+                return false;
             }
             chunkRepository.deleteByDocumentId(documentId);
             chunkRepository.insert(documentId, locked.getWorkspaceId(), chunks, embeddings);
             locked.setStatus(DocumentStatus.READY);
             locked.setFailureReason(null);
+            return true;
         });
-        log.info("Ingested document {} into {} chunks", documentId, chunks.size());
+        if (Boolean.TRUE.equals(saved)) {
+            answerCache.evictWorkspace(document.getWorkspaceId()); // answers cached before this document are stale
+            log.info("Ingested document {} into {} chunks", documentId, chunks.size());
+        }
     }
 
     public void markFailed(UUID documentId, String reason) {

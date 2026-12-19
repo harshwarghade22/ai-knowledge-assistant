@@ -24,6 +24,11 @@ public final class HashUtils {
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    /** Lower-case hex SHA-256 of the text's UTF-8 bytes. */
+    public static String sha256Hex(String text) {
+        return HexFormat.of().formatHex(newSha256().digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
     private static MessageDigest newSha256() {
         try {
             return MessageDigest.getInstance("SHA-256");
