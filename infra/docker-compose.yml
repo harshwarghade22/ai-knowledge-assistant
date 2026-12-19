@@ -21,13 +21,15 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
-    ports: ["5672:5672", "15672:15672"]   # 15672 = management UI (guest/guest)
+    ports: ["5673:5672", "15672:15672"]   # host 5673: a Windows RabbitMQ service may already own 5672; 15672 = UI (guest/guest)
 
   # S3-compatible object storage (MinIO no longer publishes images to Docker Hub)
   seaweedfs:
     image: chrislusf/seaweedfs:latest
     command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
-    ports: ["8333:8333"]                  # S3 API
+    ports:
+      - "8333:8333"                       # S3 API
+      - "8888:8888"                       # filer web UI: browse stored files
     volumes:
       - seaweeddata:/data
       - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
