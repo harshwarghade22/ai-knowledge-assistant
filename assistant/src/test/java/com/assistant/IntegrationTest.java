@@ -1,5 +1,6 @@
 package com.assistant;
 
+import com.assistant.config.FakeChatConfig;
 import com.assistant.config.FakeEmbeddingConfig;
 import com.assistant.config.TestcontainersConfig;
 import com.assistant.constant.QueueNames;
@@ -27,15 +28,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Base for tests that run the whole app against real containers. All subclasses share one
  * Spring context and one set of containers. Skipped when Docker is not available.
- * Embeddings are faked (see {@link FakeEmbeddingConfig}), so tests don't need Ollama.
+ * Embeddings and the chat model are faked ({@link FakeEmbeddingConfig}, {@link FakeChatConfig}), so tests need neither Ollama nor OpenAI.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(properties = {
         "spring.ai.openai.api-key=test-key",
-        "app.jwt.secret=test-secret-0123456789abcdef0123456789abcdef"
+        "app.jwt.secret=test-secret-0123456789abcdef0123456789abcdef",
+        "app.qa.rate-limit-per-minute=5"
 })
 @AutoConfigureMockMvc
-@Import({TestcontainersConfig.class, FakeEmbeddingConfig.class})
+@Import({TestcontainersConfig.class, FakeEmbeddingConfig.class, FakeChatConfig.class})
 public abstract class IntegrationTest {
 
     protected static final String PASSWORD = "correct-horse-battery";
