@@ -10,6 +10,7 @@ import com.assistant.model.dto.auth.UserResponse;
 import com.assistant.repository.UserRepository;
 import com.assistant.security.TokenService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -26,8 +27,15 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokenService;
 
+    /** Off on the public demo, where accounts are created by the owner. */
+    @Value("${app.registration-enabled:true}")
+    private boolean registrationEnabled;
+
     @Transactional
     public UserResponse register(RegisterRequest request) {
+        if (!registrationEnabled) {
+            throw new ApiException(ErrorCode.REGISTRATION_CLOSED);
+        }
         String email = normalizeEmail(request.getEmail());
         if (userRepository.existsByEmail(email)) {
             throw new ApiException(ErrorCode.EMAIL_ALREADY_REGISTERED);

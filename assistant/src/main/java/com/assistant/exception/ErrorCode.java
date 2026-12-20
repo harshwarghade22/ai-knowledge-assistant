@@ -17,6 +17,7 @@ public enum ErrorCode {
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "Email or password is incorrect"),
     INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "The refresh token is invalid or expired"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "You do not have permission to do this"),
+    REGISTRATION_CLOSED(HttpStatus.FORBIDDEN, "Sign-up is closed on this site; use the demo account"),
 
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "No user is registered with that email"),
     WORKSPACE_NOT_FOUND(HttpStatus.NOT_FOUND, "Workspace not found"),
