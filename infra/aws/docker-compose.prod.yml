@@ -1,0 +1,98 @@
+# Production: everything on one EC2 server. Started by deploy.sh, which writes .env from SSM Parameter Store.
+# Only Caddy (ports 80/443) is reachable from outside; the other services talk on the compose network.
+name: querty
+
+x-app: &app
+  image: ${ECR_REGISTRY}/querty-assistant:${IMAGE_TAG}
+  restart: unless-stopped
+  depends_on: [postgres, redis, rabbitmq, ollama]
+  environment: &app-env
+    DB_URL: jdbc:postgresql://postgres:5432/assistant
+    DB_USERNAME: assistant
+    DB_PASSWORD: ${DB_PASSWORD}
+    REDIS_HOST: redis
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_USERNAME: assistant
+    RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    # Real S3: no endpoint and no keys, so the AWS SDK uses the server's IAM role
+    STORAGE_ENDPOINT: ""
+    STORAGE_ACCESS_KEY: ""
+    STORAGE_SECRET_KEY: ""
+    STORAGE_CREATE_BUCKET: "false"
+    STORAGE_BUCKET: ${STORAGE_BUCKET}
+    STORAGE_REGION: ${AWS_REGION}
+    OLLAMA_BASE_URL: http://ollama:11434
+    GEMINI_API_KEY: ${GEMINI_API_KEY}
+    JWT_SECRET: ${JWT_SECRET}
+    REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
+    JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70
+
+services:
+  web:
+    image: ${ECR_REGISTRY}/querty-frontend:${IMAGE_TAG}
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    volumes: [caddydata:/data]
+
+  api:
+    <<: *app
+    environment:
+      <<: *app-env
+      SPRING_PROFILES_ACTIVE: gemini
+    mem_limit: 900m
+
+  worker:
+    <<: *app
+    environment:
+      <<: *app-env
+      SPRING_PROFILES_ACTIVE: worker,gemini
+    mem_limit: 700m
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: assistant
+      POSTGRES_USER: assistant
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    mem_limit: 512m
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 128m
+
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: assistant
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    mem_limit: 384m
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes: [ollamadata:/root/.ollama]
+    mem_limit: 1g
+
+  # Pulls the embedding model once (kept in the ollamadata volume), then exits
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["ollama", "pull", "nomic-embed-text"]
+    restart: "no"
+
+volumes:
+  pgdata:
+  rabbitdata:
+  ollamadata:
+  caddydata:

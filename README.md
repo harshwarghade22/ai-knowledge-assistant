@@ -90,6 +90,12 @@ cd assistant
 
 Integration tests start real PostgreSQL, Redis and RabbitMQ through Testcontainers, so Docker must be running. Without Docker they are skipped.
 
+## Deploy
+
+One EC2 server running Docker Compose behind Caddy (HTTPS), with S3 for files, SSM Parameter Store for secrets, ECR for images, and GitHub Actions deploying every push to `main` through OIDC and SSM. Setup steps and costs: [infra/aws/README.md](infra/aws/README.md).
+
+Set `REGISTRATION_ENABLED=false` to close public sign-up (the demo site uses a shared demo account).
+
 ## Roadmap
 
 - [x] Phase 0: Foundation (repo, build, local infra, CI)

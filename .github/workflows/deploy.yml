@@ -1,0 +1,75 @@
+name: deploy
+
+# Every push to main: run the backend and frontend tests, build both images, push them to ECR,
+# then tell the EC2 server (through SSM, no SSH) to pull them and restart.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: deploy
+
+permissions:
+  id-token: write   # GitHub's OIDC token, exchanged for a short-lived AWS role; no AWS keys stored in GitHub
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+
+jobs:
+  backend:
+    uses: ./.github/workflows/build.yml
+
+  frontend:
+    uses: ./.github/workflows/frontend.yml
+
+  images:
+    needs: [backend, frontend]
+    # Skipped until the AWS setup is done (see infra/aws/README.md)
+    if: vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push images
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          TAG: ${{ github.sha }}
+        run: |
+          docker build -t "$REGISTRY/querty-assistant:$TAG" assistant
+          docker build -t "$REGISTRY/querty-frontend:$TAG" frontend
+          docker push "$REGISTRY/querty-assistant:$TAG"
+          docker push "$REGISTRY/querty-frontend:$TAG"
+
+  deploy:
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy on the server
+        env:
+          INSTANCE: ${{ vars.EC2_INSTANCE_ID }}
+          SHA: ${{ github.sha }}
+        run: |
+          id=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "deploy $SHA" --timeout-seconds 600 \
+            --parameters "commands=[\"cd /opt/querty && git fetch --quiet origin && git checkout --quiet --force $SHA && AWS_REGION=$AWS_REGION infra/aws/deploy.sh $SHA\"]" \
+            --query Command.CommandId --output text)
+          echo "SSM command $id"
+          for _ in $(seq 1 60); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) continue ;; esac
+            break
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text
+          [ "$status" = "Success" ] || { echo "Deploy finished with status: $status"; exit 1; }
