@@ -2,7 +2,9 @@ name: build
 
 on:
   push:
+    paths: ["assistant/**", ".github/workflows/build.yml"]
   pull_request:
+    paths: ["assistant/**", ".github/workflows/build.yml"]
 
 jobs:
   backend:
