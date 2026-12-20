@@ -1,0 +1,19 @@
+# SITE_ADDRESS is the public host name, e.g. 13-233-10-20.sslip.io; Caddy gets its HTTPS certificate automatically.
+{$SITE_ADDRESS} {
+	encode gzip
+
+	# Only the API is exposed; Swagger and actuator stay inside the server
+	handle /api/* {
+		reverse_proxy api:8080 {
+			# Send streamed answer tokens on at once instead of buffering them
+			flush_interval -1
+		}
+	}
+
+	# The Angular app; unknown paths get index.html so the app's own routes work on reload
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

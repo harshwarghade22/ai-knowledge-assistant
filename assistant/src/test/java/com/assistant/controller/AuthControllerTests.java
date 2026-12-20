@@ -1,10 +1,13 @@
 package com.assistant.controller;
 
 import com.assistant.IntegrationTest;
+import com.assistant.service.AuthService;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -24,6 +27,23 @@ class AuthControllerTests extends IntegrationTest {
                 .andExpect(jsonPath("$.email").value(email))
                 .andExpect(jsonPath("$.password").doesNotExist())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist());
+    }
+
+    @Autowired
+    private AuthService authService;
+
+    @Test
+    void registerIsRejectedWhenSignUpIsClosed() throws Exception {
+        ReflectionTestUtils.setField(authService, "registrationEnabled", false);
+        try {
+            mockMvc.perform(post("/api/auth/register")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(credentials(uniqueEmail(), PASSWORD)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("REGISTRATION_CLOSED"));
+        } finally {
+            ReflectionTestUtils.setField(authService, "registrationEnabled", true);
+        }
     }
 
     @Test
