@@ -27,7 +27,7 @@ The same jar runs as:
 
 ## Run locally
 
-Prerequisites: Java 21, Docker Desktop, an OpenAI API key.
+Prerequisites: Java 21, Node 20+, Docker Desktop, an OpenAI API key (or a Gemini key with the `gemini` profile).
 
 ```bash
 # 1. Start PostgreSQL (pgvector), Redis, RabbitMQ, SeaweedFS (S3), Ollama, Prometheus, Grafana
@@ -41,8 +41,16 @@ cd assistant
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
+```bash
+# 4. Start the web app (Node 20+), then open http://localhost:4200
+cd frontend
+npm install
+npm start
+```
+
 | Tool | URL |
 | --- | --- |
+| Web app | http://localhost:4200 |
 | Swagger UI | http://localhost:8080/swagger-ui.html |
 | Health | http://localhost:8080/actuator/health |
 | RabbitMQ UI | http://localhost:15672 (guest / guest) |
@@ -89,7 +97,7 @@ Integration tests start real PostgreSQL, Redis and RabbitMQ through Testcontaine
 - [x] Phase 2: Document upload
 - [x] Phase 3: Ingestion worker
 - [x] Phase 4: Question answering (hybrid search, SSE, cache, rate limits)
-- [ ] Phase 5: Angular front end
+- [x] Phase 5: Angular front end
 - [ ] Phase 6: Evaluation
 - [ ] Phase 7: Observability and hardening
 - [ ] Phase 8: Deploy and present
