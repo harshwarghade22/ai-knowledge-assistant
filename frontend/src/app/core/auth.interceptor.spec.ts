@@ -76,6 +76,9 @@ describe('authInterceptor', () => {
     expect(localStorage.getItem('querty.session')).toBeNull();
   });
 
+});
+
+describe('expiresAt', () => {
   it('reads expiry from the token, and treats an unreadable token as expired', () => {
     expect(expiresAt(tokenExpiringIn(60))).toBeGreaterThan(Date.now());
     expect(expiresAt('not-a-jwt')).toBe(0);
