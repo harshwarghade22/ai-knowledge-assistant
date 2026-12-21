@@ -82,6 +82,7 @@ Systems Manager → Parameter Store → **Create parameter**, once per row. Use 
 | `/querty/prod/SITE_ADDRESS` | String | `<ip with dashes>.sslip.io` |
 | `/querty/prod/STORAGE_BUCKET` | String | `querty-documents-<ACCOUNT_ID>` |
 | `/querty/prod/REGISTRATION_ENABLED` | String | `true` (only until step 9) |
+| `/querty/prod/GEMINI_CHAT_MODEL` | String | optional; default `gemini-flash-lite-latest` (fast on the free tier; `gemini-flash-latest` took 30+ s per answer when tested) |
 
 Random values: run this in PowerShell, once per secret, and paste the output. Nothing is saved anywhere.
 

@@ -6,7 +6,7 @@ stored in ECR. GitHub Actions tests every push to `main`, builds the images and 
 through SSM. There is no SSH and no AWS keys are stored anywhere.
 
 ```
-Browser ──HTTPS──► EC2 (t3a.medium, Docker Compose)
+Browser ──HTTPS──► EC2 (c7i-flex.large, Docker Compose)
                     ├── web (Caddy + Angular)  :80/:443, the only open ports
                     ├── api       ─┐
                     ├── worker    ─┼── postgres (pgvector), redis, rabbitmq, ollama (embeddings)
@@ -14,10 +14,14 @@ Browser ──HTTPS──► EC2 (t3a.medium, Docker Compose)
 GitHub Actions ──OIDC──► ECR (images) + SSM Run Command ──► deploy.sh on the server
 ```
 
-Cost: about $30 a month (t3a.medium ≈ $27, 30 GB disk ≈ $2.5, public IP ≈ $3.6; S3, ECR and SSM pennies).
-New AWS accounts get free-tier credits that cover this for several months.
+Server: c7i-flex.large (2 vCPU, 4 GB RAM, x86). It is on the list of instance types allowed on the AWS **Free plan**
+(t3a.medium is not). Usage is paid from the account's credits: check the hourly price for your region on the EC2
+pricing page, add about $2.5 a month for the 30 GB disk and $3.6 for the public IP, and stop the server when you
+are not using it to make the credits last.
 
 ## One-time setup
+
+No CloudShell (new accounts sometimes can't open it)? Follow [CONSOLE-SETUP.md](CONSOLE-SETUP.md) instead: the same steps in the AWS console.
 
 Use a **personal** AWS account. Run the commands in **AWS CloudShell** (the `>_` icon in the AWS console):
 it is already logged in and has the AWS CLI, so nothing is installed on your laptop.
@@ -72,7 +76,7 @@ aws ec2 authorize-security-group-ingress --group-id $SG --ip-permissions \
 
 AMI=$(aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 --query Parameter.Value --output text)
 sleep 10   # the new instance profile takes a few seconds to become usable
-export INSTANCE_ID=$(aws ec2 run-instances --image-id $AMI --instance-type t3a.medium \
+export INSTANCE_ID=$(aws ec2 run-instances --image-id $AMI --instance-type c7i-flex.large \
   --security-group-ids $SG --iam-instance-profile Name=querty-ec2 \
   --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=30,VolumeType=gp3}' \
   --metadata-options HttpTokens=required,HttpPutResponseHopLimit=2 \
