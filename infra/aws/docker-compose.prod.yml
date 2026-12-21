@@ -92,8 +92,26 @@ services:
     entrypoint: ["ollama", "pull", "nomic-embed-text"]
     restart: "no"
 
+  # Ships logs and metrics to Grafana Cloud (config.alloy). Reads container logs through the Docker socket, read-only.
+  alloy:
+    image: grafana/alloy:latest
+    restart: unless-stopped
+    command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    environment:
+      GRAFANA_CLOUD_TOKEN: ${GRAFANA_CLOUD_TOKEN}
+      GRAFANA_LOKI_URL: ${GRAFANA_LOKI_URL}
+      GRAFANA_LOKI_USER: ${GRAFANA_LOKI_USER}
+      GRAFANA_PROM_URL: ${GRAFANA_PROM_URL}
+      GRAFANA_PROM_USER: ${GRAFANA_PROM_USER}
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloydata:/var/lib/alloy/data
+    mem_limit: 256m
+
 volumes:
   pgdata:
   rabbitdata:
   ollamadata:
   caddydata:
+  alloydata:

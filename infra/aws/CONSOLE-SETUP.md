@@ -124,3 +124,36 @@ Then open `https://<ip with dashes>.sslip.io`.
 3. Parameter Store → `/querty/prod/REGISTRATION_ENABLED` → Edit → `false`. Then run the **deploy** workflow again.
 
 Day-to-day operations (logs, pausing, deleting everything) are in [README.md](README.md#day-to-day).
+
+## 10. Live logs and metrics in Grafana Cloud (optional)
+
+The `alloy` container ships all container logs and the API's metrics to a free Grafana Cloud account.
+Nothing new is opened on the server; Alloy only sends data out.
+
+1. Sign up at https://grafana.com (free tier, no card). Choose a region close to Mumbai for the stack.
+2. grafana.com → My Account → your stack → **Loki** → Details: note the **URL** (ends with `/loki/api/v1/push`;
+   add that path if the page shows only the host) and the **User** number.
+3. Same page → **Prometheus** → Details: note the **Remote Write Endpoint** (ends with `/api/prom/push`) and its **User** number.
+4. My Account → **Access Policies** → Create access policy → name `querty-alloy`, scopes **metrics: Write** and
+   **logs: Write** only → Create → Add token → copy it (shown once).
+5. Parameter Store, five parameters:
+
+   | Name | Type | Value |
+   | --- | --- | --- |
+   | `/querty/prod/GRAFANA_CLOUD_TOKEN` | SecureString | the token |
+   | `/querty/prod/GRAFANA_LOKI_URL` | String | Loki URL from step 2 |
+   | `/querty/prod/GRAFANA_LOKI_USER` | String | Loki user number |
+   | `/querty/prod/GRAFANA_PROM_URL` | String | remote write URL from step 3 |
+   | `/querty/prod/GRAFANA_PROM_USER` | String | Prometheus user number |
+
+6. Run the **deploy** workflow.
+
+Then open your Grafana (`https://<stack>.grafana.net`):
+
+- **Live logs:** Explore → data source `grafanacloud-<stack>-logs` → label `service` = `api` → **Live**.
+  Errors only: `{service="api"} | json | log_level="ERROR"`.
+- **Metrics:** Dashboards → New → Import → ID `4701` (JVM Micrometer) or `19004` (Spring Boot), data source
+  `grafanacloud-<stack>-prom`.
+
+If nothing arrives after a few minutes, check Alloy on the server:
+`sudo docker compose -f docker-compose.prod.yml logs --tail 50 alloy`. A 401 there means a wrong user number or token.

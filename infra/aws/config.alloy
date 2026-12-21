@@ -1,0 +1,55 @@
+// Grafana Alloy on the EC2 server: ships every container's logs to Grafana Cloud Loki and the API's
+// metrics to Grafana Cloud Prometheus. URLs, user IDs and the write-only token come from SSM (see CONSOLE-SETUP.md).
+
+// ---------- Logs: all compose containers, labelled with their service name (api, worker, web, ...) ----------
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.write.cloud.receiver]
+}
+
+loki.write "cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_LOKI_URL")
+
+    basic_auth {
+      username = sys.env("GRAFANA_LOKI_USER")
+      password = sys.env("GRAFANA_CLOUD_TOKEN")
+    }
+  }
+  external_labels = { env = "prod" }
+}
+
+// ---------- Metrics: the API's Spring Boot / Micrometer endpoint (the worker has no web server) ----------
+prometheus.scrape "api" {
+  targets         = [{ "__address__" = "api:8080", "service" = "api" }]
+  metrics_path    = "/actuator/prometheus"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.cloud.receiver]
+}
+
+prometheus.remote_write "cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_PROM_URL")
+
+    basic_auth {
+      username = sys.env("GRAFANA_PROM_USER")
+      password = sys.env("GRAFANA_CLOUD_TOKEN")
+    }
+  }
+  external_labels = { env = "prod" }
+}
