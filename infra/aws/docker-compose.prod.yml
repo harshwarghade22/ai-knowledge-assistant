@@ -1,13 +1,14 @@
-# Production: everything on one EC2 server. Started by deploy.sh, which writes .env from SSM Parameter Store.
+# Production: one EC2 server, with the database on Amazon RDS. Started by deploy.sh, which writes .env from SSM Parameter Store.
 # Only Caddy (ports 80/443) is reachable from outside; the other services talk on the compose network.
 name: querty
 
 x-app: &app
   image: ${ECR_REGISTRY}/querty-assistant:${IMAGE_TAG}
   restart: unless-stopped
-  depends_on: [postgres, redis, rabbitmq, ollama]
+  depends_on: [redis, rabbitmq, ollama]   # the database is Amazon RDS, outside Compose
   environment: &app-env
-    DB_URL: jdbc:postgresql://postgres:5432/assistant
+    # RDS endpoint from Parameter Store (/querty/prod/DB_URL), with ?sslmode=require
+    DB_URL: ${DB_URL}
     DB_USERNAME: assistant
     DB_PASSWORD: ${DB_PASSWORD}
     REDIS_HOST: redis
@@ -51,16 +52,6 @@ services:
       <<: *app-env
       SPRING_PROFILES_ACTIVE: worker,gemini
     mem_limit: 700m
-
-  postgres:
-    image: pgvector/pgvector:pg17
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: assistant
-      POSTGRES_USER: assistant
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-    volumes: [pgdata:/var/lib/postgresql/data]
-    mem_limit: 512m
 
   redis:
     image: redis:7-alpine
@@ -110,6 +101,7 @@ services:
     mem_limit: 256m
 
 volumes:
+  # Old container database, kept until the RDS move has been stable for a week (see the RDS runbook), then removed
   pgdata:
   rabbitdata:
   ollamadata:
