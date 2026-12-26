@@ -228,7 +228,11 @@ public class QuestionService {
         question.setPromptTokens(promptTokens);
         question.setCompletionTokens(completionTokens);
         question.setLatencyMs(Duration.ofNanos(System.nanoTime() - startedNanos).toMillis());
-        return questionRepository.save(question);
+        Question saved = questionRepository.save(question);
+        // One line per answered question, without its text (questions can be personal)
+        log.info("Answered question {} in workspace {}: cached={} citations={} latencyMs={} promptTokens={} completionTokens={}",
+                saved.getId(), workspaceId, cached, citations.size(), saved.getLatencyMs(), promptTokens, completionTokens);
+        return saved;
     }
 
     private static AnswerResponse toResponse(Question question) {

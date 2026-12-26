@@ -2,6 +2,9 @@
 {$SITE_ADDRESS} {
 	encode gzip
 
+	# Access log (JSON) to stdout, shipped to Grafana by Alloy; Caddy redacts Authorization and cookie headers
+	log
+
 	# Only the API is exposed; Swagger and actuator stay inside the server
 	handle /api/* {
 		reverse_proxy api:8080 {

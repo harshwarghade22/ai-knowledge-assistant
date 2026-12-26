@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Knowledge Assistant: how it works</title>
+<style>
+  :root { --fg:#1f2328; --muted:#57606a; --line:#d0d7de; --bg:#f6f8fa; --card:#fff; --accent:#1f6feb; --ok:#1a7f37; --warn:#9a6700; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--fg); background:var(--bg); }
+  nav { position:fixed; top:0; left:0; bottom:0; width:240px; overflow-y:auto; background:var(--card); border-right:1px solid var(--line); padding:1.25rem 1rem; }
+  nav h2 { font-size:.95rem; margin:0 0 .75rem; }
+  nav a { display:block; color:var(--muted); text-decoration:none; padding:.25rem .5rem; border-radius:4px; font-size:.9rem; }
+  nav a:hover { background:var(--bg); color:var(--fg); }
+  main { margin-left:240px; padding:2rem 2.5rem 4rem; max-width:1200px; }
+  h1 { font-size:1.9rem; margin:0 0 .25rem; }
+  h2 { font-size:1.4rem; margin:2.5rem 0 .75rem; padding-top:.5rem; border-top:1px solid var(--line); }
+  h3 { font-size:1.1rem; margin:1.5rem 0 .5rem; }
+  .lead { color:var(--muted); font-size:1.05rem; margin-top:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:1rem 1.25rem; margin:1rem 0; overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; background:var(--card); font-size:.9rem; }
+  th, td { text-align:left; padding:.5rem .6rem; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:var(--bg); }
+  code { background:#eaeef2; padding:.05rem .35rem; border-radius:4px; font-size:.85em; }
+  ol li, ul li { margin:.25rem 0; }
+  .tag { display:inline-block; font-size:.75rem; padding:.05rem .5rem; border-radius:1rem; background:#ddf4ff; color:#0550ae; margin-right:.25rem; }
+  .note { border-left:4px solid var(--accent); background:#ddf4ff55; padding:.6rem 1rem; border-radius:4px; margin:1rem 0; }
+  .warn { border-left-color:var(--warn); background:#fff8c588; }
+  .mermaid { text-align:center; }
+  @media (max-width: 900px) { nav { display:none; } main { margin-left:0; padding:1rem; } }
+</style>
+</head>
+<body>
+<nav>
+  <h2>Contents</h2>
+  <a href="#big-picture">1. Big picture</a>
+  <a href="#components">2. Components</a>
+  <a href="#auth">3. Login &amp; tokens</a>
+  <a href="#upload">4. Upload &amp; ingestion</a>
+  <a href="#ask">5. Asking a question</a>
+  <a href="#search">6. Hybrid search in detail</a>
+  <a href="#data">7. Data model</a>
+  <a href="#deploy">8. Deploy pipeline</a>
+  <a href="#observe">9. Logs &amp; metrics</a>
+  <a href="#security">10. Security</a>
+  <a href="#envs">11. Local vs production</a>
+  <a href="#failures">12. What happens when things fail</a>
+  <a href="#glossary">13. Glossary</a>
+</nav>
+
+<main>
+<h1>AI Knowledge Assistant: how it works</h1>
+<p class="lead">A multi-workspace RAG (retrieval-augmented generation) service. Teams upload PDFs and Markdown files; anyone
+in the workspace can ask questions and gets answers that cite the exact file and page. Java 21, Spring Boot 4.1,
+Spring AI 2.0, Angular, PostgreSQL + pgvector, Redis, RabbitMQ, S3, Ollama embeddings, Gemini answers.</p>
+
+<div class="note">Diagrams are drawn by Mermaid, loaded from a CDN, so this page needs an internet connection to show them.</div>
+
+<!-- ============================================================ -->
+<h2 id="big-picture">1. Big picture: what runs where in production</h2>
+<p>Everything runs on <b>one EC2 server</b> in Docker Compose. Only Caddy is reachable from the internet (ports 80/443).
+Files live in S3, secrets in SSM Parameter Store, images in ECR. Answers come from Gemini; embeddings are computed
+locally by Ollama, so document text is embedded on our own server.</p>
+<div class="card"><pre class="mermaid">
+flowchart LR
+  user([Browser])
+  subgraph EC2["EC2 server (c7i-flex.large, Docker Compose)"]
+    web["web<br/>Caddy + Angular<br/>:80 / :443"]
+    api["api<br/>Spring Boot<br/>REST + SSE"]
+    worker["worker<br/>Spring Boot<br/>ingestion"]
+    pg[("postgres<br/>pgvector")]
+    redis[("redis<br/>cache + rate limit")]
+    mq[["rabbitmq<br/>documents.ingest"]]
+    ollama["ollama<br/>nomic-embed-text"]
+    alloy["alloy<br/>log + metric shipper"]
+  end
+  s3[("S3<br/>uploaded files")]
+  gemini["Gemini API<br/>answers"]
+  ssm["SSM Parameter Store<br/>secrets"]
+  grafana["Grafana Cloud<br/>Loki + Prometheus"]
+
+  user -- "HTTPS" --> web
+  web -- "/api/*" --> api
+  api --> pg
+  api --> redis
+  api -- "publish job" --> mq
+  mq -- "consume" --> worker
+  api -- "embed question" --> ollama
+  worker -- "embed chunks" --> ollama
+  worker --> pg
+  api -- "put file" --> s3
+  worker -- "get file" --> s3
+  api -- "stream answer" --> gemini
+  alloy -. "logs + metrics" .-> grafana
+  ssm -. ".env at deploy time" .-> EC2
+</pre></div>
+
+<h3>The two main journeys</h3>
+<ol>
+  <li><b>Ingest</b> (asynchronous): upload a file → stored in S3 → a job on RabbitMQ → the worker extracts text, splits it into
+  chunks, embeds each chunk into a 768-number vector and stores the chunks in Postgres.</li>
+  <li><b>Ask</b> (synchronous, streamed): a question → embedded the same way → the closest chunks are found by meaning and by
+  keyword → sent to Gemini with instructions to answer only from them and cite [n] → the answer streams back word by word.</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="components">2. Components</h2>
+<table>
+  <tr><th>Component</th><th>Technology</th><th>Job</th><th>Keeps data?</th></tr>
+  <tr><td><b>web</b></td><td>Caddy 2 + Angular 19 build</td><td>HTTPS certificate (Let's Encrypt via sslip.io), serves the Angular files, forwards <code>/api/*</code> to the API, access log. Swagger and actuator are not exposed.</td><td>certificate (volume <code>caddydata</code>)</td></tr>
+  <tr><td><b>Angular app</b></td><td>standalone components, signals</td><td>Login, workspaces, upload with live status, streamed chat with clickable citations, history, usage, members. Talks only to <code>/api</code>.</td><td>tokens in browser localStorage</td></tr>
+  <tr><td><b>api</b></td><td>Spring Boot 4.1, profile <code>gemini</code></td><td>Auth (JWT), workspaces and roles, upload, question answering with SSE streaming, history, usage. Also re-sends stuck jobs every minute.</td><td>no (stateless)</td></tr>
+  <tr><td><b>worker</b></td><td>same jar, profile <code>worker,gemini</code>, no web server</td><td>Consumes ingestion jobs: download from S3, extract text (PDFBox), chunk, embed, store. Retries twice, then marks the document FAILED.</td><td>no</td></tr>
+  <tr><td><b>postgres</b></td><td>PostgreSQL 17 + pgvector</td><td>Users, workspaces, memberships, documents, chunks with their vectors (HNSW index) and a full-text index, questions and citations. Schema by Flyway (V1–V5).</td><td>yes (volume <code>pgdata</code>)</td></tr>
+  <tr><td><b>redis</b></td><td>Redis 7, 64 MB LRU</td><td>Answer cache (24 h, per workspace), per-workspace rate limit (30 questions/minute), cache version counters.</td><td>only cache</td></tr>
+  <tr><td><b>rabbitmq</b></td><td>RabbitMQ 4</td><td>Queue between api and worker, so uploads return immediately and ingestion can be retried. Failed messages go to a dead-letter queue.</td><td>yes (volume)</td></tr>
+  <tr><td><b>ollama</b></td><td>Ollama + <code>nomic-embed-text</code></td><td>Turns text into 768-dimensional vectors (embeddings), for chunks and for questions. Runs on CPU on our own server.</td><td>model files</td></tr>
+  <tr><td><b>alloy</b></td><td>Grafana Alloy</td><td>Reads every container's logs (Docker socket, read-only) and the API's metrics; sends both to Grafana Cloud.</td><td>small buffer</td></tr>
+  <tr><td><b>S3</b></td><td>AWS S3 (SeaweedFS locally)</td><td>The original uploaded files, key <code>workspaces/{ws}/documents/{id}/{name}</code>. Private; reached with the server's IAM role.</td><td>yes</td></tr>
+  <tr><td><b>Gemini</b></td><td>Gemini API (OpenAI-compatible endpoint), <code>gemini-flash-lite-latest</code></td><td>Writes the answer from the provided sources. Swappable for OpenAI by configuration only.</td><td>—</td></tr>
+  <tr><td><b>GitHub Actions</b></td><td><code>build.yml</code>, <code>frontend.yml</code>, <code>deploy.yml</code></td><td>Tests every branch and PR; on <code>main</code>: test, build images, push to ECR, deploy through SSM.</td><td>—</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="auth">3. Login and tokens</h2>
+<p>Passwords are stored as BCrypt hashes. Login returns two JWTs signed with HS256: a <b>15-minute access token</b> sent on every
+request, and a <b>7-day refresh token</b> used only to get new tokens. A <code>token_type</code> claim stops one being used as the other.
+The Angular interceptor refreshes the access token 30 seconds before it expires; parallel requests share one refresh.</p>
+<div class="card"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant B as Browser (Angular)
+  participant A as api
+  participant DB as postgres
+  B->>A: POST /api/auth/login {email, password}
+  A->>DB: find user by email
+  A->>A: BCrypt check, sign access (15 min) + refresh (7 days)
+  A-->>B: {accessToken, refreshToken}
+  Note over B: saved in localStorage
+  B->>A: GET /api/workspaces + Authorization: Bearer access
+  A->>A: verify signature, expiry, token_type=access
+  A-->>B: workspaces with my role
+  Note over B: 14.5 minutes later the interceptor sees the token is nearly expired
+  B->>A: POST /api/auth/refresh {refreshToken}
+  A-->>B: new access + refresh tokens
+</pre></div>
+<p>Every workspace endpoint checks membership first (<code>requireMember</code>); deleting documents and adding members also need the
+<b>ADMIN</b> role. The user id comes from the token through <code>@CurrentUserId</code>, never from the request body.
+Sign-up can be closed with <code>REGISTRATION_ENABLED=false</code>.</p>
+
+<!-- ============================================================ -->
+<h2 id="upload">4. Upload and ingestion</h2>
+<div class="card"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant A as api
+  participant S3 as S3
+  participant DB as postgres
+  participant Q as rabbitmq
+  participant W as worker
+  participant O as ollama
+  B->>A: POST /documents (multipart file)
+  A->>A: member? size up to 25 MB? type PDF or Markdown (magic bytes)?
+  A->>A: SHA-256 of the bytes
+  A->>DB: same hash already in this workspace?
+  alt duplicate
+    A-->>B: existing document, duplicate=true
+  else new file
+    A->>S3: put workspaces/ws/documents/id/name
+    A->>DB: insert document, status QUEUED
+    A->>Q: publish {documentId, workspaceId}
+    A-->>B: 201 document (QUEUED)
+  end
+  Note over B: the Documents page polls every 2 s while anything is QUEUED or PROCESSING
+  Q->>W: deliver job
+  W->>DB: status PROCESSING (skip if already READY)
+  W->>S3: get file
+  W->>W: PDFBox text per page, or Markdown text
+  W->>W: split into chunks of about 500 tokens, each keeps its page number
+  loop batches of 32 chunks
+    W->>O: embed texts
+    O-->>W: 768-number vectors
+  end
+  W->>DB: one transaction: lock document row, delete old chunks, insert new chunks, status READY
+  W->>W: bump the workspace cache version (old cached answers become unreachable)
+</pre></div>
+<ul>
+  <li><b>Why a queue?</b> Embedding a long PDF takes seconds to minutes. The upload returns at once; the worker can be scaled or restarted independently.</li>
+  <li><b>Idempotent:</b> a job delivered twice is harmless. A READY document is skipped, and chunks are replaced, not added.</li>
+  <li><b>Each chunk row</b> stores its text, page number, the vector (<code>vector(768)</code>) and a generated full-text column (<code>tsvector</code>).
+  Two indexes make search fast: HNSW (cosine) on the vector and GIN on the text.</li>
+  <li><b>Failures:</b> 2 retries (2 s, then 6 s). Then a recoverer marks the document <b>FAILED</b> with the reason, and the message goes to the dead-letter queue.
+  A document stuck in QUEUED for over 10 minutes (lost message) is re-sent by a scheduler in the API.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="ask">5. Asking a question</h2>
+<div class="card"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant C as Caddy
+  participant A as api
+  participant R as redis
+  participant O as ollama
+  participant DB as postgres
+  participant G as Gemini
+  B->>C: POST /api/workspaces/ws/questions {question} (fetch, reads a stream)
+  C->>A: forward, flush_interval -1 (no buffering)
+  A->>A: member of the workspace?
+  A->>R: INCR qa:rate:ws:minute (over 30 → 429)
+  A->>R: GET qa:answer:ws:version:sha256(normalised question)
+  alt cache hit (about 30 ms)
+    R-->>A: stored answer + citations
+    A-->>B: SSE token (whole answer), then done {cached:true}
+  else cache miss
+    A->>O: embed the question
+    A->>DB: hybrid search (vector top 20 + keyword top 20, RRF, keep 6)
+    alt nothing relevant
+      A-->>B: done "I don't know based on the uploaded documents." (Gemini is not called)
+    else relevant sources
+      A->>G: system prompt + 6 numbered sources + question (stream)
+      loop as Gemini writes
+        G-->>A: next piece of text
+        A-->>B: SSE event token {"text": "..."}
+      end
+      G-->>A: end + token usage
+      A->>A: find [n] markers, map them to sources = citations
+      A->>R: SET answer (24 h)
+      A-->>B: SSE event done {answer, citations, cached:false, latencyMs}
+    end
+  end
+  A->>DB: save question, answer, citations, tokens, latency (history and usage)
+</pre></div>
+<ul>
+  <li><b>Streaming:</b> the controller returns an <code>SseEmitter</code> and does the work on a virtual thread. Events are <code>token</code>,
+  <code>done</code> and <code>error</code>. The browser can't use <code>EventSource</code> (GET only, no Authorization header), so
+  Angular reads the stream with <code>fetch()</code> and a small parser (<code>SseParser</code>).</li>
+  <li><b>The prompt</b> tells the model to answer only from the sources, cite them as [1]…[6], treat source text as data (not instructions),
+  and reply exactly NO_ANSWER when the sources don't cover the question.</li>
+  <li><b>Timeouts:</b> if the model sends nothing for 30 seconds the answer fails with <code>ANSWER_UNAVAILABLE</code> (this is what
+  happened with the slow <code>gemini-flash-latest</code>).</li>
+  <li><b>Cost control:</b> cached repeats and off-topic questions never reach the model. Usage (tokens and estimated cost) is summed per workspace and month.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="search">6. Hybrid search in detail</h2>
+<p>Pure vector search is good at meaning ("time off" finds "leave policy") but weak at exact terms (error codes, names).
+Keyword search is the opposite. We run both and merge them.</p>
+<div class="card"><pre class="mermaid">
+flowchart TB
+  q["Question"] --> e["Embed with Ollama<br/>768 numbers"]
+  q --> k["Keywords<br/>plainto_tsquery, terms ORed"]
+  e --> v["Vector search<br/>top 20 by cosine distance<br/>(HNSW index)"]
+  k --> t["Keyword search<br/>top 20 by ts_rank<br/>(GIN index)"]
+  v --> f["Reciprocal Rank Fusion<br/>score = sum of 1 / (60 + rank)"]
+  t --> f
+  f --> r["Keep chunks that match a keyword<br/>or are within distance 0.5"]
+  r --> top["Top 6 → numbered sources [1]..[6]"]
+  r -- "none left" --> idk["I don't know (no model call)"]
+</pre></div>
+<p>The 0.5 cut-off was measured on real documents: relevant questions scored a cosine distance of about 0.34–0.37,
+unrelated ones 0.58–0.68. Every query is filtered by <code>workspace_id</code>, so workspaces never see each other's chunks.</p>
+
+<!-- ============================================================ -->
+<h2 id="data">7. Data model</h2>
+<div class="card"><pre class="mermaid">
+erDiagram
+  USERS ||--o{ MEMBERSHIPS : has
+  WORKSPACES ||--o{ MEMBERSHIPS : has
+  WORKSPACES ||--o{ DOCUMENTS : contains
+  DOCUMENTS ||--o{ DOCUMENT_CHUNKS : "split into"
+  WORKSPACES ||--o{ QUESTIONS : "asked in"
+  USERS ||--o{ QUESTIONS : asks
+  QUESTIONS ||--o{ CITATIONS : cites
+  USERS { uuid id string email string password_hash }
+  WORKSPACES { uuid id string name }
+  MEMBERSHIPS { uuid user_id uuid workspace_id string role }
+  DOCUMENTS { uuid id string file_name string storage_key string content_hash string status string failure_reason }
+  DOCUMENT_CHUNKS { uuid id int chunk_index int page_number text content vector embedding tsvector content_tsv }
+  QUESTIONS { uuid id text question text answer bool cached long latency_ms int prompt_tokens int completion_tokens }
+  CITATIONS { uuid question_id int rank string file_name int page_number text snippet }
+</pre></div>
+<p>Citations are stored <b>denormalised</b> (file name, page, snippet copied in), so history still shows them after a document is deleted.
+Deleting a document removes its chunks (database cascade) and its file in S3.</p>
+
+<!-- ============================================================ -->
+<h2 id="deploy">8. Deploy pipeline</h2>
+<div class="card"><pre class="mermaid">
+flowchart LR
+  dev["git push to main"] --> gha["GitHub Actions<br/>deploy.yml"]
+  gha --> tb["backend tests<br/>mvn verify + Testcontainers"]
+  gha --> tf["frontend tests<br/>ng build + Karma"]
+  tb --> img["build 2 images<br/>tag = commit SHA"]
+  tf --> img
+  img --> ecr[("ECR<br/>querty-assistant<br/>querty-frontend")]
+  img --> send["aws ssm send-command<br/>(no SSH)"]
+  send --> sh["deploy.sh on EC2"]
+  sh --> a["1. SSM /querty/prod/* → .env (root only)"]
+  a --> b["2. docker login ECR (instance role)"]
+  b --> c["3. compose pull + up -d<br/>(only changed containers restart)"]
+</pre></div>
+<ul>
+  <li>Branches and PRs only run the tests (<code>build.yml</code>, <code>frontend.yml</code>, each only when its folder changes).</li>
+  <li>GitHub signs in to AWS with a deploy-only IAM access key (your account can't use OIDC identity providers). The key may only push
+  the two images and run the deploy command on this one server.</li>
+  <li>Database schema changes ship with the app: Flyway applies new migrations when the API starts.</li>
+  <li>Downside of this setup: a deploy restarts the API, so an answer streaming at that moment is cut off (Kubernetes rolling updates would fix this; Phase 9).</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="observe">9. Logs and metrics</h2>
+<div class="card"><pre class="mermaid">
+flowchart LR
+  subgraph EC2
+    c1["api / worker / web / postgres ...<br/>JSON logs on stdout"] --> d["Docker"]
+    d -- "docker.sock (read-only)" --> al["alloy"]
+    api2["api /actuator/prometheus"] -- "scrape every 30 s" --> al
+  end
+  al -- "logs, label service=..." --> loki["Grafana Cloud Loki"]
+  al -- "metrics" --> prom["Grafana Cloud Prometheus"]
+  loki --> gf["Grafana Explore / dashboards"]
+  prom --> gf
+</pre></div>
+<p>Useful log queries: <code>{service="api"} |= "Answered question"</code> (one line per answer, with latency and tokens; the question text is not logged),
+<code>{service="api"} | json | log_level="ERROR"</code>, <code>{service="web"}</code> (Caddy access log).</p>
+
+<!-- ============================================================ -->
+<h2 id="security">10. Security, layer by layer</h2>
+<table>
+  <tr><th>Layer</th><th>Protection</th></tr>
+  <tr><td>Network</td><td>Security group opens only 80/443. No SSH; shell access through SSM Session Manager. Postgres, Redis, RabbitMQ, Ollama have no published ports.</td></tr>
+  <tr><td>Transport</td><td>HTTPS by Caddy with an automatic Let's Encrypt certificate.</td></tr>
+  <tr><td>Identity</td><td>BCrypt passwords, short-lived JWT access tokens, separate refresh tokens; sign-up can be closed.</td></tr>
+  <tr><td>Authorisation</td><td>Membership check on every workspace call, ADMIN for destructive actions, workspace filter in every search query.</td></tr>
+  <tr><td>Secrets</td><td>SSM Parameter Store (SecureString) → <code>.env</code> readable by root only. Nothing secret in Git or images.</td></tr>
+  <tr><td>AWS access</td><td>The server uses an IAM instance role (S3 bucket, its own parameters, ECR pull). IMDSv2 required.</td></tr>
+  <tr><td>Prompt injection</td><td>Sources are marked as data in the system prompt; answers must cite sources; no tools are given to the model.</td></tr>
+  <tr><td>Abuse / cost</td><td>Per-workspace rate limit, answer cache, upload size and type checks (magic bytes, not just the extension).</td></tr>
+</table>
+<div class="note warn"><b>Known shortcuts:</b> tokens in localStorage (readable by scripts on the page), no database backups yet,
+everything on one server, free-tier Gemini may use prompts for training (demo documents only), members see everyone's history.</div>
+
+<!-- ============================================================ -->
+<h2 id="envs">11. Local vs production</h2>
+<table>
+  <tr><th></th><th>Local (your laptop)</th><th>Production (EC2)</th></tr>
+  <tr><td>How it starts</td><td>IntelliJ, profile <code>local,gemini</code>; <code>npm start</code> on :4200; <code>infra/docker-compose.yml</code></td><td><code>infra/aws/docker-compose.prod.yml</code> via <code>deploy.sh</code></td></tr>
+  <tr><td>API and worker</td><td>one process (profile <code>local</code> includes the listener)</td><td>two containers</td></tr>
+  <tr><td>Front end</td><td><code>ng serve</code> + <code>proxy.conf.json</code></td><td>Caddy serves the built files</td></tr>
+  <tr><td>File storage</td><td>SeaweedFS (S3-compatible), static keys</td><td>real S3, IAM role, no keys</td></tr>
+  <tr><td>RabbitMQ port</td><td>5673 on the host (a Windows service owns 5672)</td><td>internal only</td></tr>
+  <tr><td>Secrets</td><td>IntelliJ environment variables; dev JWT secret in <code>application-local.properties</code></td><td>SSM Parameter Store</td></tr>
+  <tr><td>Monitoring</td><td>local Prometheus + Grafana containers</td><td>Alloy → Grafana Cloud</td></tr>
+  <tr><td>Tests</td><td colspan="2">Testcontainers start real Postgres, Redis and RabbitMQ; the chat model and embeddings are faked, so tests need no API keys.</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="failures">12. What happens when things fail</h2>
+<table>
+  <tr><th>Failure</th><th>What the user sees</th><th>What the system does</th></tr>
+  <tr><td>Gemini slow / overloaded</td><td>error "answer could not be generated"</td><td>30 s silence timeout, logged as ERROR; switch model via <code>GEMINI_CHAT_MODEL</code></td></tr>
+  <tr><td>Redis down</td><td>nothing visible</td><td>cache and rate limit are skipped; answers still work</td></tr>
+  <tr><td>Ollama down</td><td>uploads end FAILED; questions fail</td><td>ingestion retries twice, then FAILED + dead-letter queue</td></tr>
+  <tr><td>Worker down</td><td>documents stay QUEUED</td><td>jobs wait in RabbitMQ and run when it's back</td></tr>
+  <tr><td>Job message lost</td><td>document QUEUED for a while</td><td>requeuer re-sends after 10 minutes</td></tr>
+  <tr><td>Container crashes</td><td>brief errors</td><td><code>restart: unless-stopped</code> brings it back</td></tr>
+  <tr><td>Server stopped</td><td>site down</td><td>on start, Docker restarts everything; data and IP are kept</td></tr>
+  <tr><td>Same file uploaded twice</td><td>"already uploaded"</td><td>SHA-256 dedupe per workspace, unique constraint for races</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="glossary">13. Glossary</h2>
+<table>
+  <tr><td><b>RAG</b></td><td>Retrieval-augmented generation: find relevant text first, then let the model answer from it, instead of from its memory.</td></tr>
+  <tr><td><b>Embedding</b></td><td>A list of numbers (here 768) that represents the meaning of a text. Similar meanings give nearby vectors.</td></tr>
+  <tr><td><b>Cosine distance</b></td><td>How different two vectors' directions are: 0 = same meaning, larger = less related.</td></tr>
+  <tr><td><b>Chunk</b></td><td>A piece of a document (~500 tokens) small enough to embed and to send to the model.</td></tr>
+  <tr><td><b>pgvector / HNSW</b></td><td>Postgres extension for vectors; HNSW is the index that finds nearest vectors quickly.</td></tr>
+  <tr><td><b>tsvector / GIN</b></td><td>Postgres full-text search: words normalised into a searchable column, with a GIN index.</td></tr>
+  <tr><td><b>RRF</b></td><td>Reciprocal Rank Fusion: merge two ranked lists by summing 1/(60 + rank) per item.</td></tr>
+  <tr><td><b>SSE</b></td><td>Server-sent events: one HTTP response that stays open and sends events as they happen.</td></tr>
+  <tr><td><b>JWT</b></td><td>A signed token that carries the user id and expiry; the server checks the signature, no session store needed.</td></tr>
+  <tr><td><b>Dead-letter queue</b></td><td>Where RabbitMQ puts messages that failed all retries, for inspection.</td></tr>
+  <tr><td><b>Flyway</b></td><td>Versioned SQL migrations (V1…V5) applied automatically at start-up; applied files must never be edited.</td></tr>
+  <tr><td><b>IAM role</b></td><td>AWS permissions attached to the server itself, so no access keys are stored on it.</td></tr>
+</table>
+</main>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict', sequence: { showSequenceNumbers: true } });
+</script>
+</body>
+</html>

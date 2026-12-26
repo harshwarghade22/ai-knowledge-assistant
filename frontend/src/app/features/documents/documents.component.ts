@@ -14,9 +14,9 @@ const POLL_MS = 2000;
     <label class="drop" [class.over]="dragging()"
            (dragover)="$event.preventDefault(); dragging.set(true)" (dragleave)="dragging.set(false)"
            (drop)="onDrop($event)">
-      <input type="file" accept=".pdf,.md,.txt,application/pdf,text/markdown,text/plain" multiple
+      <input type="file" accept=".pdf,.md,application/pdf,text/markdown" multiple
              (change)="onPick($event)">
-      Drop PDF, Markdown or text files here, or click to choose (max 20 MB each)
+      Drop PDF or Markdown files here, or click to choose (max 25 MB each)
     </label>
     @if (message()) {<p class="muted" role="status">{{ message() }}</p>}
     @if (error()) {<p class="error" role="alert">{{ error() }}</p>}
